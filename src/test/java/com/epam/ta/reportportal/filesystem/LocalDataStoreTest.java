@@ -19,8 +19,10 @@ package com.epam.ta.reportportal.filesystem;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.epam.reportportal.rules.exception.ReportPortalException;
 import com.epam.ta.reportportal.entity.enums.FeatureFlag;
 import com.epam.ta.reportportal.util.FeatureFlagHandler;
 import java.io.InputStream;
@@ -170,5 +172,56 @@ class LocalDataStoreTest {
 
     verify(blobStore, times(1)).removeBlob(
         BUCKET_PREFIX + MULTI_BUCKET_NAME + BUCKET_POSTFIX, FILE_PATH);
+  }
+
+  @Test
+  void whenSave_andKeyEscapesRoot_thenRejectBeforeTouchingStore() {
+
+    Assertions.assertThrows(ReportPortalException.class,
+        () -> localDataStore.save("1/2018-5/launch/../../../../../../tmp/evil", inputStream));
+
+    verifyNoInteractions(blobStore);
+  }
+
+  @Test
+  void whenLoad_andKeyEscapesRoot_thenRejectBeforeTouchingStore() {
+
+    Assertions.assertThrows(ReportPortalException.class,
+        () -> localDataStore.load("../../../../etc/passwd"));
+
+    verifyNoInteractions(blobStore);
+  }
+
+  @Test
+  void whenDelete_andKeyEscapesRoot_thenRejectBeforeTouchingStore() {
+
+    Assertions.assertThrows(ReportPortalException.class,
+        () -> localDataStore.delete("foo/../../../bar"));
+
+    verifyNoInteractions(blobStore);
+  }
+
+  @Test
+  void whenSave_andLeadingSlash_thenKeyIsStrippedToStayRelative() throws Exception {
+
+    BlobBuilder blobBuilderMock = mock(BlobBuilder.class);
+    BlobBuilder.PayloadBlobBuilder payloadBlobBuilderMock =
+        mock(BlobBuilder.PayloadBlobBuilder.class);
+    Blob blobMock = mock(Blob.class);
+
+    when(inputStream.available()).thenReturn(ZERO);
+    when(payloadBlobBuilderMock.contentLength(ZERO)).thenReturn(payloadBlobBuilderMock);
+    when(payloadBlobBuilderMock.contentDisposition(FILE_PATH)).thenReturn(payloadBlobBuilderMock);
+    when(payloadBlobBuilderMock.build()).thenReturn(blobMock);
+    when(blobBuilderMock.payload(inputStream)).thenReturn(payloadBlobBuilderMock);
+
+    when(featureFlagHandler.isEnabled(FeatureFlag.SINGLE_BUCKET)).thenReturn(true);
+    when(blobStore.blobBuilder(FILE_PATH)).thenReturn(blobBuilderMock);
+
+    // a leading slash must not make the key absolute: it is stripped and the blob keeps the
+    // relative key
+    localDataStore.save("/" + FILE_PATH, inputStream);
+
+    verify(blobStore, times(1)).putBlob(DEFAULT_BUCKET_NAME, blobMock);
   }
 }

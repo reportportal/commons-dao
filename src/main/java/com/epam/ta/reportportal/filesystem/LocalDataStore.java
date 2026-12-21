@@ -30,8 +30,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * @author Dzianis_Shybeka
@@ -39,6 +41,7 @@ import java.util.Objects;
 public class LocalDataStore implements DataStore {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(LocalDataStore.class);
+  private static final String PATH_DELIMITER = "/";
   private final BlobStore blobStore;
 
   private final FeatureFlagHandler featureFlagHandler;
@@ -63,6 +66,7 @@ public class LocalDataStore implements DataStore {
     if (filePath == null) {
       return "";
     }
+    filePath = normalizePath(filePath);
     StoredFile storedFile = getStoredFile(filePath);
     try {
       if (!blobStore.containerExists(storedFile.getBucket())) {
@@ -83,6 +87,7 @@ public class LocalDataStore implements DataStore {
     if (filePath == null) {
       throw new ReportPortalException(ErrorType.UNABLE_TO_LOAD_BINARY_DATA, "Unable to find file");
     }
+    filePath = normalizePath(filePath);
     StoredFile storedFile = getStoredFile(filePath);
     Blob fileBlob = blobStore.getBlob(storedFile.getBucket(), storedFile.getFilePath());
     if (fileBlob != null) {
@@ -100,6 +105,7 @@ public class LocalDataStore implements DataStore {
     if (filePath == null) {
       return false;
     }
+    filePath = normalizePath(filePath);
     StoredFile storedFile = getStoredFile(filePath);
     if (blobStore.containerExists(storedFile.getBucket())) {
       return blobStore.blobExists(storedFile.getBucket(), storedFile.getFilePath());
@@ -114,6 +120,7 @@ public class LocalDataStore implements DataStore {
     if (filePath == null) {
       return;
     }
+    filePath = normalizePath(filePath);
     StoredFile storedFile = getStoredFile(filePath);
     try {
       blobStore.removeBlob(storedFile.getBucket(), storedFile.getFilePath());
@@ -134,6 +141,25 @@ public class LocalDataStore implements DataStore {
   @Override
   public void deleteContainer(String bucketName) {
     blobStore.deleteContainer(bucketName);
+  }
+
+  /**
+   * Rejects a storage key that would escape the datastore root and returns it ready for use.
+   * Backslashes are treated as separators, any {@code ".."} segment is refused, and a leading slash
+   * is stripped so the key stays relative. This is a defence-in-depth guard: callers already build
+   * keys from sanitized, server-controlled segments, but a stored key must never be interpreted as
+   * an absolute or parent-relative path (path traversal).
+   *
+   * @param filePath Storage key to validate
+   * @return Normalized, root-confined key
+   */
+  private String normalizePath(String filePath) {
+    String normalized = filePath.replace('\\', '/');
+    if (Arrays.asList(normalized.split(PATH_DELIMITER)).contains("..")) {
+      LOGGER.error("Rejected file path '{}'", filePath);
+      throw new ReportPortalException(ErrorType.INCORRECT_REQUEST, "Invalid file path");
+    }
+    return StringUtils.stripStart(normalized, PATH_DELIMITER);
   }
 
   private StoredFile getStoredFile(String filePath) {

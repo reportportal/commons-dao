@@ -53,4 +53,43 @@ class FilePathGeneratorTest {
     Assertions.assertThat(pathOne).isEqualTo(
         "1" + File.separator + "2018-5" + File.separator + "271b5881-9a62-4df4-b477-335a96acbe14");
   }
+
+  @Test
+  void generate_sanitizes_traversal_payload_in_launch_uuid() {
+
+    //given: a launch uuid carrying a path-traversal payload
+    AttachmentMetaInfo metaInfo = AttachmentMetaInfo.builder().withProjectId(1L)
+        .withLaunchUuid("../../../../etc").build();
+
+    LocalDateTime date = LocalDateTime.of(2018, 5, 28, 3, 3);
+    when(dateTimeProvider.localDateTimeNow()).thenReturn(date);
+
+    //when:
+    String path = new FilePathGenerator(dateTimeProvider).generate(metaInfo);
+
+    //then: the payload is reduced to a single safe segment, no separators or ".." survive
+    Assertions.assertThat(path).isEqualTo(
+        "1" + File.separator + "2018-5" + File.separator + "____________etc");
+    Assertions.assertThat(path).doesNotContain("..");
+  }
+
+  @Test
+  void sanitizePathSegment_replaces_separators_and_parent_references() {
+    Assertions.assertThat(FilePathGenerator.sanitizePathSegment("../../tmp/evil"))
+        .isEqualTo("______tmp_evil");
+    Assertions.assertThat(FilePathGenerator.sanitizePathSegment("/etc/ld.so.preload"))
+        .isEqualTo("_etc_ld_so_preload");
+    Assertions.assertThat(FilePathGenerator.sanitizePathSegment("a\\b")).isEqualTo("a_b");
+  }
+
+  @Test
+  void sanitizePathSegment_keeps_regular_uuid_unchanged() {
+    String uuid = "271b5881-9a62-4df4-b477-335a96acbe14";
+    Assertions.assertThat(FilePathGenerator.sanitizePathSegment(uuid)).isEqualTo(uuid);
+  }
+
+  @Test
+  void sanitizePathSegment_passes_null_through() {
+    Assertions.assertThat(FilePathGenerator.sanitizePathSegment(null)).isNull();
+  }
 }
